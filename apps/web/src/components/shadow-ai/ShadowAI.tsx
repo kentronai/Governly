@@ -67,7 +67,6 @@ import {
   ActivityPanel,
   AiToolsTable,
   GovernanceDownloads,
-  ImportLogsCard,
   TrendsPanel,
 } from "./ShadowAiGovernance";
 import {
@@ -958,7 +957,6 @@ export function ShadowAI() {
       <ScanThisComputer origin={origin} onScanned={load} />
       <DeployToComputers origin={origin} />
       <ScanServer origin={origin} />
-      <ImportLogsCard onImported={load} />
 
       {stats && stats.machines === 0 && (
         <Card>
@@ -993,16 +991,16 @@ export function ShadowAI() {
               <TabsTrigger value="apps">AI apps</TabsTrigger>
               <TabsTrigger value="clis">AI CLI tools</TabsTrigger>
             </TabsList>
-            <TabsContent value="tools" className="mt-4">
+            <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="tools">
               <AiToolsTable reloadKey={reloadKey} />
             </TabsContent>
-            <TabsContent value="trends" className="mt-4">
+            <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="trends">
               <TrendsPanel reloadKey={reloadKey} />
             </TabsContent>
-            <TabsContent value="activity" className="mt-4">
+            <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="activity">
               <ActivityPanel reloadKey={reloadKey} />
             </TabsContent>
-            <TabsContent value="mcp" className="mt-4">
+            <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="mcp">
               <InventoryTable
                 kind="mcp"
                 reloadKey={reloadKey}
@@ -1047,7 +1045,7 @@ export function ShadowAI() {
                 )}
               />
             </TabsContent>
-            <TabsContent value="machines" className="mt-4">
+            <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="machines">
               <InventoryTable
                 kind="machines"
                 reloadKey={reloadKey}
@@ -1084,7 +1082,7 @@ export function ShadowAI() {
                 )}
               />
             </TabsContent>
-            <TabsContent value="apps" className="mt-4">
+            <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="apps">
               <InventoryTable
                 kind="apps"
                 reloadKey={reloadKey}
@@ -1131,7 +1129,7 @@ export function ShadowAI() {
                 )}
               />
             </TabsContent>
-            <TabsContent value="clis" className="mt-4">
+            <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="clis">
               <InventoryTable
                 kind="clis"
                 reloadKey={reloadKey}

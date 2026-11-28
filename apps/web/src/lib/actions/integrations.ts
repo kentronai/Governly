@@ -12,6 +12,7 @@ import { auth } from "@clerk/nextjs/server";
 import { createAuditEvent } from "@/lib/server/audit";
 import { ensureEnvIntegrations } from "@/lib/server/nango/env-integrations";
 import { encryptSecret } from "@/lib/server/crypto";
+import { NETWORK_LOG_PROVIDERS } from "@/lib/network-log-providers";
 
 export interface CreateIntegrationInput {
   tenantSlug: string;
@@ -84,6 +85,11 @@ const DEFAULT_CATALOG_ENTRIES: CatalogEntryDefinition[] = [
     description:
       "Streams LangSmith execution traces, runs, prompts, tool calls, tokens, cost, latency, and errors into the Observability dashboard.",
   },
+  ...Object.entries(NETWORK_LOG_PROVIDERS).map(([name, p]) => ({
+    name,
+    category: "network_security",
+    description: p.description,
+  })),
 ];
 
 function withoutCredentials<T extends { credentialsEncrypted?: unknown }>(row: T) {

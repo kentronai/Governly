@@ -563,8 +563,22 @@ def ai_service(url):
     return None
 
 
+def dns_cache_hosts():
+    """Host names this machine looked up recently. Catches AI sites used outside the
+    browsers we read (other browsers, apps, private windows). Windows only: macOS and
+    Linux don't expose a readable DNS cache to normal users."""
+    if PLATFORM != "Windows":
+        return []
+    try:
+        out = subprocess.run(["ipconfig", "/displaydns"], capture_output=True, text=True,
+                             timeout=30).stdout
+    except Exception:
+        return []
+    return re.findall(r"Record Name[ .]*:\s*(\S+)", out)
+
+
 def discover_ai_websites():
-    """AI services visited in this machine's browsers. Only the service, visit count and
+    """AI services visited in this machine's browsers or seen in its DNS cache. Only the service, visit count and
     last visit leave the machine: never the URL, page title or anything typed."""
     sources = [(b, p / "History", CHROME_SQL, CHROME_EPOCH, 1e6) for b, p in chromium_profiles()]
     sources += [("Firefox", Path(p) / "places.sqlite", FIREFOX_SQL, 0, 1e6)
@@ -588,14 +602,21 @@ def discover_ai_websites():
             entry["browsers"].add(browser)
             entry["visits"] += visits or 0
             entry["last"] = max(entry["last"], (last or 0) / divisor + epoch)
+    for host in dns_cache_hosts():
+        hit = ai_service("https://" + host)
+        if hit:
+            found.setdefault(hit[0], {"domain": hit[1], "browsers": set(), "visits": 0,
+                                      "last": datetime.now(timezone.utc).timestamp()}
+                             )["browsers"].add("Network (DNS)")
     out = []
     for service, e in sorted(found.items()):
         when = (datetime.fromtimestamp(e["last"], timezone.utc).strftime("%Y-%m-%d")
                 if e["last"] > 0 else "unknown")
         out.append({"name": "%s (%s)" % (service, e["domain"]), "category": "AI website",
                     "status": "installed", "path": None,
-                    "detection": "%s · %d visits · last %s"
-                                 % (", ".join(sorted(e["browsers"])), e["visits"], when)})
+                    "detection": "%s · %slast %s"
+                                 % (", ".join(sorted(e["browsers"])),
+                                    "%d visits · " % e["visits"] if e["visits"] else "", when)})
     return out
 
 

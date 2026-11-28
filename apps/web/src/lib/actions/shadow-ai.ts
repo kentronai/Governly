@@ -16,6 +16,7 @@ import { createAuditEvent } from "@/lib/server/audit";
 import { defaultRisk, toolsInScan } from "@/lib/server/shadow-ai-governance";
 import { requireActiveTenant } from "@/lib/server/tenant-access";
 import { saveMachineScan } from "@/lib/server/machine-scans";
+import { applyAiUsage } from "@/lib/server/network-logs";
 import { createApiKey } from "@/lib/actions/api-keys";
 import {
   deviceKey,
@@ -441,7 +442,12 @@ export async function getShadowAiTrends(days = 30) {
     series.set(r.day, r.machines);
     byTool.set(r.name, series);
   }
-  const dayList = [...new Set(rows.map((r) => r.day))];
+  // Every day in the window (missing days = 0) so the chart draws a real line, not one dot.
+  const dayList = rows.length
+    ? Array.from({ length: days }, (_, i) =>
+        new Date(Date.parse(since) + i * 86_400_000).toISOString().slice(0, 10),
+      )
+    : [];
   const tools = [...byTool].map(([name, series]) => {
     const first = series.get(dayList[0]) ?? 0;
     const last = series.get(dayList[dayList.length - 1]) ?? 0;
@@ -522,36 +528,15 @@ export async function importAiUsageLog(input: {
 }) {
   const { tenantId, userId } = await requireActiveTenant();
   const { source, usage } = LogImportSchema.parse(input);
-  const machines = (await loadMachines(tenantId)).filter(
-    (m) => !m.machineId.startsWith("log:"),
+  return applyAiUsage(tenantId, userId, source, usage);
+}
+
+/** What a proxy/DNS source (upload or connected integration) found, per company laptop. */
+export async function getNetworkLogFindings(source: string) {
+  const { tenantId } = await requireActiveTenant();
+  return (await loadMachines(tenantId)).flatMap((m) =>
+    m.result.applications
+      .filter((a) => a.detection?.startsWith(`${source} log`))
+      .map((a) => ({ machine: m.hostname, tool: a.name, detail: a.detection ?? "" })),
   );
-  let devices = 0;
-  for (const u of usage) {
-    const m = machines.find((x) => deviceKey(x.hostname) === u.user);
-    if (!m) continue; // ponytail: the browser already filtered; this just refuses anything else.
-    devices += 1;
-    const found = new Map(u.tools.map((t) => [t.name, t.hits]));
-    await saveMachineScan(
-      tenantId,
-      userId,
-      {
-        ...m.result,
-        applications: [
-          ...m.result.applications.filter((a) => !found.has(a.name)),
-          ...u.tools.map((t) => ({
-            name: t.name,
-            category: "AI website",
-            status: "installed" as const,
-            detection: `${source} log · ${t.hits} requests`,
-            path: null,
-          })),
-        ],
-      },
-      `${source} log import`,
-    );
-  }
-  return {
-    users: devices,
-    tools: new Set(usage.flatMap((u) => u.tools.map((t) => t.name))).size,
-  };
 }

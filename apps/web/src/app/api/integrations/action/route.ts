@@ -56,6 +56,8 @@ import {
   updateIntegration,
 } from "@/lib/actions/integrations";
 import { connectViaNango, disconnectNango } from "@/lib/actions/nango-connect";
+import { pullNetworkLogs } from "@/lib/server/network-logs";
+import { isNetworkLogProvider } from "@/lib/network-log-providers";
 import { pruneOrphanAgents } from "@/lib/server/agents/prune-orphans";
 import { purgeRepoModelsIfGithubGone } from "@/lib/server/github/model-scan";
 
@@ -443,6 +445,9 @@ async function runDiscovery(body: Body) {
   // they are recognised by the Nango provider key stored on the row.
   if (isGithubProviderKey(latest?.nangoProviderConfigKey)) {
     return triggerGithubDiscovery(tenant, integrationId);
+  }
+  if (isNetworkLogProvider(providerName)) {
+    return pullNetworkLogs(tenant, integrationId);
   }
 
   // Make sure a Nango-backed provider has its connection reference recorded

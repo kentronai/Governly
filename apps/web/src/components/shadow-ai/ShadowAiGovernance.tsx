@@ -146,7 +146,7 @@ function InfoTip({
 }
 
 const LabelHelp = () => (
-  <InfoTip title="Labels">
+  <InfoTip title="Status">
     <dl className="space-y-2">
       {(["unknown", "sanctioned", "tolerated", "unsanctioned"] as const).map(
         (s) => (
@@ -306,7 +306,7 @@ export function AiToolsTable({ reloadKey }: { reloadKey: number }) {
             <TableHead>AI tool</TableHead>
             <TableHead>Category</TableHead>
             <TableHead>
-              Label
+              Status
               <LabelHelp />
             </TableHead>
             <TableHead>
@@ -315,7 +315,7 @@ export function AiToolsTable({ reloadKey }: { reloadKey: number }) {
             </TableHead>
             <TableHead className="text-right">Users</TableHead>
             <TableHead className="text-right">Machines</TableHead>
-            <TableHead>First detected</TableHead>
+            <TableHead className="pl-8">Last detected</TableHead>
             <TableHead className="text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
@@ -355,8 +355,8 @@ export function AiToolsTable({ reloadKey }: { reloadKey: number }) {
                 <TableCell className="text-right tabular-nums">
                   {t.machines}
                 </TableCell>
-                <TableCell>
-                  <LocalTime value={t.firstSeenAt} />
+                <TableCell className="pl-8 whitespace-nowrap">
+                  <LocalTime value={t.lastSeenAt} />
                 </TableCell>
                 <TableCell className="text-right">
                   <RowActionsMenu
@@ -673,16 +673,24 @@ export function TrendsPanel({ reloadKey }: { reloadKey: number }) {
   return (
     <div className="space-y-4">
       <ChartContainer config={config} className="h-56 w-full">
-        <LineChart data={points}>
+        <LineChart data={points} margin={{ left: 8, right: 8 }}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="day" tickLine={false} axisLine={false} />
-          <YAxis allowDecimals={false} width={28} />
+          <XAxis dataKey="day" tickLine={false} axisLine={false} minTickGap={24} />
+          <YAxis
+            allowDecimals={false}
+            domain={[0, "auto"]}
+            width={48}
+            tickFormatter={(v: number) =>
+              new Intl.NumberFormat(undefined, { notation: "compact" }).format(v)
+            }
+          />
           <ChartTooltip content={<ChartTooltipContent />} />
           {top.map((_, i) => (
             <Line
               key={i}
               dataKey={`t${i}`}
               stroke={LINE_COLORS[i]}
+              type="monotone"
               strokeWidth={2}
               dot={false}
             />
@@ -818,7 +826,7 @@ export function ActivityPanel({ reloadKey }: { reloadKey: number }) {
               </TableCell>
               <TableCell>
                 <Badge variant="outline">
-                  {r.action.replace("shadow_ai.", "").replace("_", " ")}
+                  {r.action.replace("shadow_ai.", "").replaceAll("_", " ")}
                 </Badge>
               </TableCell>
               <TableCell>{r.message}</TableCell>
