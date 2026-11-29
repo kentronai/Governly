@@ -86,7 +86,7 @@ export function RadarUpdates({
           <p>{filtered ? "Nothing new for this selection" : "No updates yet"}</p>
           <p className="text-sm text-muted-foreground">
             {filtered
-              ? "Try another region, country or topic. AI Radar re-checks every 3 days."
+              ? "Try another region, country or topic. AI Radar re-checks every day."
               : "New regulations and policies appear here as soon as AI Radar finds them."}
           </p>
         </div>
