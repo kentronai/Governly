@@ -17,6 +17,12 @@ const isPublicRoute = createRouteMatcher([
   // timing-safe compare. Without this exemption Clerk 302s them to /sign-in
   // and the scheduled run silently never executes.
   "/api/cron(.*)",
+  // Agent registration (auth.md): public discovery files and the sign-up/token endpoints. The data
+  // endpoints under /api/agent/v1 verify an agent API key themselves.
+  "/.well-known/oauth-(.*)",
+  "/auth.md",
+  "/oauth2/token",
+  "/api/agent(.*)",
   "/404(.*)",
   "/unauthorized(.*)",
   "/network-error",

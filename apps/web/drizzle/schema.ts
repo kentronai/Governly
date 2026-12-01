@@ -3979,3 +3979,32 @@ export const trustCenterReports = pgTable(
   },
   (table) => [index("idx_trust_center_reports_tenant").on(table.tenantId, table.createdAt)],
 );
+
+// Agent registration (auth.md): an AI agent asks for access, a signed-in person approves it in the
+// app, and the agent collects a read-only API key once. Keys live in api_keys; the key is held
+// encrypted here only between approval and collection.
+export const agentClaims = pgTable(
+  "agent_claims",
+  {
+    id: uuid().defaultRandom().primaryKey().notNull(),
+    userCode: text("user_code").notNull(),
+    claimTokenHash: text("claim_token_hash").notNull(),
+    agentName: text("agent_name").notNull(),
+    agentDescription: text("agent_description"),
+    // pending | approved | denied | exchanged
+    status: text().default("pending").notNull(),
+    tenantId: text("tenant_id"),
+    approvedBy: text("approved_by"),
+    apiKeyId: uuid("api_key_id"),
+    keyCipher: text("key_cipher"),
+    requesterHash: text("requester_hash").notNull(),
+    lastPolledAt: timestamp("last_polled_at", { withTimezone: true, mode: "string" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true, mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_agent_claims_user_code").on(table.userCode),
+    index("idx_agent_claims_token").on(table.claimTokenHash),
+    index("idx_agent_claims_requester").on(table.requesterHash, table.createdAt),
+  ],
+);
