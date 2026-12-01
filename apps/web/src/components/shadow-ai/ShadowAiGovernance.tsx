@@ -313,10 +313,10 @@ export function AiToolsTable({ reloadKey }: { reloadKey: number }) {
               Risk
               <RiskHelp />
             </TableHead>
-            <TableHead className="text-right">Users</TableHead>
-            <TableHead className="text-right">Machines</TableHead>
-            <TableHead className="pl-8">Last detected</TableHead>
-            <TableHead className="text-right">Actions</TableHead>
+            <TableHead>Users</TableHead>
+            <TableHead>Machines</TableHead>
+            <TableHead>Last detected</TableHead>
+            <TableHead className="w-12 text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -344,18 +344,17 @@ export function AiToolsTable({ reloadKey }: { reloadKey: number }) {
                   {t.category}
                 </TableCell>
                 <TableCell>
-                  <StatusBadge status={t.status} />
+                  {/* ponytail: anything not reviewed yet is shown as Unapproved */}
+                  <StatusBadge
+                    status={t.status === "unknown" ? "unsanctioned" : t.status}
+                  />
                 </TableCell>
                 <TableCell title={t.riskBasis}>
                   <RiskBadge risk={t.risk} />
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {t.users}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {t.machines}
-                </TableCell>
-                <TableCell className="pl-8 whitespace-nowrap">
+                <TableCell className="tabular-nums">{t.users}</TableCell>
+                <TableCell className="tabular-nums">{t.machines}</TableCell>
+                <TableCell className="whitespace-nowrap">
                   <LocalTime value={t.lastSeenAt} />
                 </TableCell>
                 <TableCell className="text-right">

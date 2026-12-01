@@ -926,6 +926,9 @@ function ViewDialog({
   );
 }
 
+const UNDERLINE_TAB =
+  "flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2 shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent";
+
 const cmd = (s: McpRow) =>
   s.url ?? [s.command, ...s.args].filter(Boolean).join(" ");
 
@@ -982,14 +985,14 @@ export function ShadowAI() {
       <Card className={cn(stats?.machines === 0 && "hidden")}>
         <CardContent className="pt-6">
           <Tabs defaultValue="tools">
-            <TabsList className="flex-wrap">
-              <TabsTrigger value="tools">AI tools</TabsTrigger>
-              <TabsTrigger value="trends">Trends</TabsTrigger>
-              <TabsTrigger value="activity">Activity</TabsTrigger>
-              <TabsTrigger value="mcp">MCP servers</TabsTrigger>
-              <TabsTrigger value="machines">Machines</TabsTrigger>
-              <TabsTrigger value="apps">AI apps</TabsTrigger>
-              <TabsTrigger value="clis">AI CLI tools</TabsTrigger>
+            <TabsList className="h-auto w-full flex-wrap justify-start gap-4 rounded-none border-b bg-transparent p-0">
+              <TabsTrigger className={UNDERLINE_TAB} value="tools">AI tools</TabsTrigger>
+              <TabsTrigger className={UNDERLINE_TAB} value="trends">Trends</TabsTrigger>
+              <TabsTrigger className={UNDERLINE_TAB} value="activity">Activity</TabsTrigger>
+              <TabsTrigger className={UNDERLINE_TAB} value="mcp">MCP servers</TabsTrigger>
+              <TabsTrigger className={UNDERLINE_TAB} value="machines">Machines</TabsTrigger>
+              <TabsTrigger className={UNDERLINE_TAB} value="apps">AI apps</TabsTrigger>
+              <TabsTrigger className={UNDERLINE_TAB} value="clis">AI CLI tools</TabsTrigger>
             </TabsList>
             <TabsContent forceMount className="data-[state=inactive]:hidden mt-4" value="tools">
               <AiToolsTable reloadKey={reloadKey} />

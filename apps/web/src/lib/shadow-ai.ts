@@ -57,7 +57,7 @@ export type ShadowAiStatus = (typeof SHADOW_AI_STATUSES)[number];
 export const STATUS_LABEL: Record<ShadowAiStatus, string> = {
   sanctioned: "Approved",
   tolerated: "Tolerated",
-  unsanctioned: "Not approved",
+  unsanctioned: "Unapproved",
   unknown: "Unknown",
 };
 
