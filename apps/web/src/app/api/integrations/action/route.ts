@@ -4,6 +4,7 @@ import { db, integrations, tenants } from "@db";
 import { requireTenantMember } from "@/lib/server/tenant-access";
 import {
   getConnection,
+  deleteConnection,
   getConnectionCredentials,
   listConnections,
 } from "@/lib/server/nango/client";
@@ -54,8 +55,11 @@ import {
   saveEncryptedIntegrationCredentials,
   updateIntegration,
 } from "@/lib/actions/integrations";
-import { disconnectNango } from "@/lib/actions/nango-connect";
+import { connectViaNango, disconnectNango } from "@/lib/actions/nango-connect";
+import { pullNetworkLogs } from "@/lib/server/network-logs";
+import { isNetworkLogProvider } from "@/lib/network-log-providers";
 import { pruneOrphanAgents } from "@/lib/server/agents/prune-orphans";
+import { purgeRepoModelsIfGithubGone } from "@/lib/server/github/model-scan";
 
 const DATABRICKS_UNITY_CATALOG = "Databricks Unity Catalog";
 const CREWAI = "CrewAI";
@@ -209,6 +213,107 @@ async function reconcileFromNango(
 }
 
 /**
+ * Drop every trace of a provider connection: the provider's own connection row,
+ * the Nango connection and the integration's credential state, then the agents
+ * it discovered. Used by Revoke and to roll back a connect that failed, so the
+ * card never says "Connected" for credentials NORIX cannot use.
+ */
+async function revokeConnection(
+  tenant: string,
+  integrationId: string,
+  providerName: string,
+  configuration: Record<string, unknown>,
+) {
+  if (providerName === "AWS") {
+    const connectionId = configuration.awsConnectionId;
+    if (typeof connectionId === "string" && connectionId) {
+      await deleteAwsConnection(tenant, connectionId);
+    }
+    await disconnectNango({ tenantSlugOrId: tenant, integrationId });
+  } else if (providerName === "Azure") {
+    const connectionId = configuration.azureConnectionId;
+    if (typeof connectionId === "string" && connectionId) {
+      await deleteAzureConnection(tenant, connectionId);
+    }
+    await disconnectNango({ tenantSlugOrId: tenant, integrationId });
+  } else if (providerName === "Google Cloud") {
+    await deleteGoogleCloudConnection(tenant, integrationId);
+  } else if (providerName === DATABRICKS_UNITY_CATALOG) {
+    await deleteDatabricksConnection(tenant, integrationId);
+  } else if (providerName === CREWAI) {
+    await deleteCrewAIConnection(tenant, integrationId);
+  } else if (providerName === LANGSMITH) {
+    await deleteLangSmithConnection(tenant, integrationId);
+  } else {
+    // Nango-backed rows (e.g. GitHub PAT): drop the Nango connection and its
+    // reference too, or the card keeps showing "Connected".
+    await disconnectNango({ tenantSlugOrId: tenant, integrationId });
+    await clearIntegrationCredentials(tenant, integrationId);
+  }
+  // Whatever the provider, its discovered agents go with it.
+  const revokedTenantId = await resolveTenantId(tenant);
+  await pruneOrphanAgents(revokedTenantId);
+  // GitHub gone: its repo model detections go too (no-op while GitHub stays connected).
+  await purgeRepoModelsIfGithubGone(revokedTenantId);
+}
+
+/** The Nango GitHub provider key of a GitHub card ("github-pat" when the card lost it), else null. */
+async function githubProviderKeyOf(tenant: string, integrationId: string) {
+  const tenantId = await resolveTenantId(tenant);
+  const row = await db.query.integrations.findFirst({
+    where: and(eq(integrations.tenantId, tenantId), eq(integrations.id, integrationId)),
+    columns: { name: true, configuration: true },
+  });
+  const key = (row?.configuration as { nangoProviderKey?: unknown } | null)?.nangoProviderKey;
+  if (typeof key === "string" && isGithubProviderKey(key)) return key;
+  return row && /github/i.test(row.name) && /token|pat/i.test(row.name) ? "github-pat" : null;
+}
+
+/**
+ * Undo a half-finished connect, using the configuration the connect wrote.
+ * The popup's own Nango connection is deleted too, even if NORIX never bound it
+ * to the row, so failed attempts don't pile up as orphans in Nango.
+ */
+async function rollbackConnect(
+  tenant: string,
+  integrationId: string,
+  providerName: string,
+  providerConfigKey: string,
+  hintConnectionId?: string,
+) {
+  if (hintConnectionId) {
+    try {
+      const tenantId = await resolveTenantId(tenant);
+      const owned = await listConnections({
+        connectionId: hintConnectionId,
+        endUserId: tenantId,
+        providerConfigKey,
+      });
+      if (owned.some((c) => c.connectionId === hintConnectionId && c.endUserId === tenantId)) {
+        await deleteConnection(hintConnectionId, providerConfigKey);
+      }
+    } catch (error) {
+      console.error("Deleting the failed Nango connection failed:", error);
+    }
+  }
+  try {
+    const tenantId = await resolveTenantId(tenant);
+    const row = await db.query.integrations.findFirst({
+      where: and(eq(integrations.tenantId, tenantId), eq(integrations.id, integrationId)),
+      columns: { configuration: true },
+    });
+    await revokeConnection(
+      tenant,
+      integrationId,
+      providerName,
+      (row?.configuration as Record<string, unknown>) ?? {},
+    );
+  } catch (error) {
+    console.error("Rolling back a failed connect failed:", error);
+  }
+}
+
+/**
  * Guarantee the integration row carries a Nango connection reference before
  * discovery runs. Prefers what the webhook may have already written, otherwise
  * reconciles it directly from Nango (webhook-independent). Polls briefly so a
@@ -341,6 +446,9 @@ async function runDiscovery(body: Body) {
   if (isGithubProviderKey(latest?.nangoProviderConfigKey)) {
     return triggerGithubDiscovery(tenant, integrationId);
   }
+  if (isNetworkLogProvider(providerName)) {
+    return pullNetworkLogs(tenant, integrationId);
+  }
 
   // Make sure a Nango-backed provider has its connection reference recorded
   // before discovery reads it — reconciling from Nango when the webhook hasn't
@@ -432,39 +540,62 @@ export async function POST(request: NextRequest) {
         typeof body.connectionId === "string" && body.connectionId.trim()
           ? body.connectionId.trim()
           : undefined;
-      // Record the connection straight from Nango (webhook-independent) before
-      // any provider-specific discovery runs.
-      await ensureNangoConnection(
-        tenant,
-        integrationId,
-        providerConfigKey,
-        hintConnectionId,
-      );
-      if (isGithubProviderKey(providerConfigKey)) {
-        return NextResponse.json(
-          await triggerGithubDiscovery(tenant, integrationId),
-        );
-      }
-      if (!knownKey) {
-        return NextResponse.json({ status: "completed", agentsDiscovered: 0 });
-      }
-      if (providerName === "AWS") {
-        const { awsConnectionId } = await syncAwsConnectionFromNango(
+      // All or nothing: if NORIX cannot record or use the credentials just
+      // entered, remove them again so the card goes back to "Not connected" with
+      // the real error, instead of saying "Connected" for an account that
+      // doesn't work (and blocking a fresh Connect).
+      const connect = async (): Promise<unknown> => {
+        // Record the connection straight from Nango (webhook-independent) before
+        // any provider-specific discovery runs.
+        await ensureNangoConnection(
           tenant,
           integrationId,
+          providerConfigKey,
+          hintConnectionId,
         );
-        return NextResponse.json(await triggerManualScan(tenant, awsConnectionId));
+        if (isGithubProviderKey(providerConfigKey)) {
+          return triggerGithubDiscovery(tenant, integrationId);
+        }
+        if (!knownKey) return { status: "completed", agentsDiscovered: 0 };
+        if (providerName === "AWS") {
+          const { awsConnectionId } = await syncAwsConnectionFromNango(
+            tenant,
+            integrationId,
+          );
+          const tested = await testAwsIntegrationConnection(tenant, awsConnectionId);
+          if (!tested.ok) throw new Error(tested.error);
+          return triggerManualScan(tenant, awsConnectionId);
+        }
+        if (providerName === "Azure") {
+          const { azureConnectionId } = await syncAzureConnectionFromNango(
+            tenant,
+            integrationId,
+          );
+          const tested = await testAzureIntegrationConnection(tenant, azureConnectionId);
+          if (!tested.ok) throw new Error(tested.error);
+          return triggerAzureDiscovery(tenant, azureConnectionId);
+        }
+        return runDiscovery(body);
+      };
+      // All or nothing: if NORIX cannot record or use the credentials just
+      // entered, remove them again so the card goes back to "Not connected" with
+      // the real error, instead of saying "Connected" for an account that
+      // doesn't work (and blocking a fresh Connect).
+      let result: unknown;
+      try {
+        result = await connect();
+      } catch (error) {
+        await rollbackConnect(tenant, integrationId, providerName, providerConfigKey, hintConnectionId);
+        throw error;
       }
-      if (providerName === "Azure") {
-        const { azureConnectionId } = await syncAzureConnectionFromNango(
-          tenant,
-          integrationId,
-        );
-        return NextResponse.json(
-          await triggerAzureDiscovery(tenant, azureConnectionId),
+      const failed = result as { status?: string; errorMessage?: string } | undefined;
+      if (failed?.status === "failed") {
+        await rollbackConnect(tenant, integrationId, providerName, providerConfigKey, hintConnectionId);
+        throw new Error(
+          `${providerName} could not be connected: ${failed.errorMessage || "the credentials were rejected"}. Check them and click Connect again.`,
         );
       }
-      return NextResponse.json(await runDiscovery(body));
+      return NextResponse.json(result);
     }
 
     if (action === "connectAws") {
@@ -578,6 +709,37 @@ export async function POST(request: NextRequest) {
       if (!body.credentials || typeof body.credentials !== "object") {
         throw new Error("credentials are required");
       }
+      // A GitHub token pasted into the key box must land where GitHub discovery,
+      // the Model Registry and Revoke read it: a Nango connection. Otherwise it
+      // sat encrypted on the row and GitHub looked disconnected everywhere.
+      const githubKey = await githubProviderKeyOf(tenant, integrationId);
+      if (githubKey) {
+        const token = Object.values(body.credentials as Record<string, unknown>).find(
+          (v): v is string => typeof v === "string" && v.trim().length > 0,
+        );
+        if (!token) throw new Error("Paste the GitHub personal access token.");
+        await connectViaNango({
+          tenantSlugOrId: tenant,
+          integrationId,
+          providerConfigKey: githubKey,
+          credentials: { type: "API_KEY", apiKey: token.trim() },
+          extraConfiguration: { nangoProviderKey: githubKey },
+        });
+        let result: { status?: string; errorMessage?: string } | undefined;
+        try {
+          result = await triggerGithubDiscovery(tenant, integrationId);
+        } catch (error) {
+          await rollbackConnect(tenant, integrationId, "GitHub", githubKey);
+          throw error;
+        }
+        if (result?.status === "failed") {
+          await rollbackConnect(tenant, integrationId, "GitHub", githubKey);
+          throw new Error(
+            `GitHub could not be connected: ${result.errorMessage || "the token was rejected"}. Check the token and click Connect again.`,
+          );
+        }
+        return NextResponse.json(result);
+      }
       return NextResponse.json(
         await saveEncryptedIntegrationCredentials({
           tenantSlug: tenant,
@@ -588,34 +750,12 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "revoke") {
-      const integrationId = requiredString(body, "integrationId");
-      const providerName = requiredString(body, "providerName");
-      const configuration = body.configuration ?? {};
-      if (providerName === "AWS") {
-        const connectionId = configuration.awsConnectionId;
-        if (typeof connectionId === "string" && connectionId) {
-          await deleteAwsConnection(tenant, connectionId);
-        }
-        await disconnectNango({ tenantSlugOrId: tenant, integrationId });
-      } else if (providerName === "Azure") {
-        const connectionId = configuration.azureConnectionId;
-        if (typeof connectionId === "string" && connectionId) {
-          await deleteAzureConnection(tenant, connectionId);
-        }
-        await disconnectNango({ tenantSlugOrId: tenant, integrationId });
-      } else if (providerName === "Google Cloud") {
-        await deleteGoogleCloudConnection(tenant, integrationId);
-      } else if (providerName === DATABRICKS_UNITY_CATALOG) {
-        await deleteDatabricksConnection(tenant, integrationId);
-      } else if (providerName === CREWAI) {
-        await deleteCrewAIConnection(tenant, integrationId);
-      } else if (providerName === LANGSMITH) {
-        await deleteLangSmithConnection(tenant, integrationId);
-      } else {
-        await clearIntegrationCredentials(tenant, integrationId);
-      }
-      // Whatever the provider, its discovered agents go with it.
-      await pruneOrphanAgents(await resolveTenantId(tenant));
+      await revokeConnection(
+        tenant,
+        requiredString(body, "integrationId"),
+        requiredString(body, "providerName"),
+        (body.configuration ?? {}) as Record<string, unknown>,
+      );
       return NextResponse.json({ ok: true });
     }
 

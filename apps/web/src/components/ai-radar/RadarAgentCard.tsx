@@ -40,7 +40,7 @@ const Stat = ({ label, value, sub }: { label: string; value: string; sub?: strin
   </div>
 );
 
-/** Status + manual trigger for the AI Radar agent (runs automatically every 3 days). */
+/** Status + manual trigger for the AI Radar agent (runs automatically every day). */
 export function RadarAgentCard({ onRunFinished }: { onRunFinished?: () => void }) {
   const { tenant } = useTenant();
   const [status, setStatus] = useState<Status | null>(null);

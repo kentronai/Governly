@@ -63,7 +63,7 @@ const AIPolicyUpdate = () => {
     <div className="flex flex-col p-5">
       <PageHeader
         title="AI Radar"
-        description="Watches official sources for new AI laws, regulations and policies every 3 days. Every update links to its source."
+        description="Watches official sources for new AI laws, regulations and policies every day. Every update links to its source."
       />
       <RadarAgentCard onRunFinished={onRunFinished} />
 

@@ -111,6 +111,9 @@ export async function getRadarUpdates(filters: RadarUpdateFilters = {}) {
           ilike(radarUpdates.title, `%${q}%`),
           ilike(radarUpdates.summary, `%${q}%`),
           ilike(radarUpdates.jurisdiction, `%${q}%`),
+          // Bill numbers (e.g. "SB26-189") live on the linked policy, not the title.
+          ilike(globalAiPolicies.shortName, `%${q}%`),
+          ilike(globalAiPolicies.policyName, `%${q}%`),
         )
       : undefined,
   );

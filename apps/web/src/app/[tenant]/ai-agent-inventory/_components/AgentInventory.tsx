@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { formatTimestamp } from "@/utils/formatTime";
@@ -23,12 +23,7 @@ import {
   TableBody,
   TableCell,
 } from "@/components/ui/table";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { RowActionsMenu } from "@/components/common/RowActionsMenu";
 import {
   Dialog,
   DialogContent,
@@ -50,7 +45,6 @@ import {
   Rocket,
   Copy,
   Eye,
-  MoreHorizontal,
 } from "lucide-react";
 import { errorToast, infoToast, successToast } from "@/lib/utils/toast";
 import { isEverDeployed, llmCompanies, policyViolations, readProfile } from "@/lib/server/agents/agent-profile";
@@ -72,6 +66,8 @@ import type {
 
 
 import { PageTitle } from "@/components/common/PageHeader";
+import { RecordMetadata } from "@/components/common/RecordMetadata";
+import type { GoverningPolicy } from "@/lib/queries/agents";
 import { ConnectIntegrationDialog } from "@/components/integrations/ConnectIntegrationDialog";
 // Display-only: "non_compliant" -> "Non compliant". Never use for stored values.
 const toLabel = (v?: string | null) =>
@@ -172,16 +168,24 @@ function relativeFromNow(iso: string | null): string {
 }
 
 /** One empty-cell label for the whole table (Agent ID, framework, LLMs, observability). */
-const NotFound = ({ title }: { title?: string }) => (
+const NotFound = ({ title, label = "Not found" }: { title?: string; label?: string }) => (
   <span className="text-xs text-amber-600" title={title}>
-    Not found
+    {label}
   </span>
 );
 
+// A cloud host (EC2, VM…) only exposes framework, LLMs and observability
+// through its code. Without a linked repo or readable code those fields are
+// unknown, not absent, so say why and how to fix it instead of "Not found".
+const NO_CODE_HINT =
+  "NORIX has not read this agent's code. Connect GitHub under Integrations (the repo links automatically when its live site resolves to this host), or tag the host repo=owner/name, then Refresh.";
+const codeUnknown = (p: { repository: string | null; packages: string[] }) =>
+  !p.repository && p.packages.length === 0;
+
 // Shows the first few items and a "+N" with the full list on hover.
-function Chips({ items, max = 2 }: { items: string[]; max?: number }) {
+function Chips({ items, max = 2, empty }: { items: string[]; max?: number; empty?: ReactNode }) {
   if (items.length === 0) {
-    return <NotFound />;
+    return <>{empty ?? <NotFound />}</>;
   }
   return (
     <div className="flex max-w-[220px] flex-wrap gap-1" title={items.join(", ")}>
@@ -673,6 +677,11 @@ export function AgentInventory({
           ) : (
             rows.map((r) => {
               const profile = readProfile(r.profile);
+              const noCode = codeUnknown(profile) ? (
+                <NotFound label="No code linked" title={NO_CODE_HINT} />
+              ) : (
+                <NotFound />
+              );
               return (
                 <TableRow key={r.id}>
                   <TableCell className="font-medium max-w-[220px] truncate">
@@ -737,31 +746,18 @@ export function AgentInventory({
                       </span>
                     )}
                   </TableCell>
-                  <TableCell>{profile.framework ?? <NotFound />}</TableCell>
+                  <TableCell>{profile.framework ?? noCode}</TableCell>
                   <TableCell>
-                    <Chips items={llmCompanies(llmsOf(r))} />
+                    <Chips items={llmCompanies(llmsOf(r))} empty={noCode} />
                   </TableCell>
                   <TableCell>
-                    {observabilityOf(r).length ? (
-                      <Chips items={observabilityOf(r)} />
-                    ) : (
-                      <NotFound />
-                    )}
+                    <Chips items={observabilityOf(r)} empty={noCode} />
                   </TableCell>
                   <TableCell>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" aria-label="Agent actions">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => setActiveAgentId(r.id)}>
-                          <Eye className="mr-2 h-4 w-4" />
-                          View
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <RowActionsMenu
+                      label="Agent actions"
+                      items={[{ label: "View", icon: Eye, onSelect: () => setActiveAgentId(r.id) }]}
+                    />
                   </TableCell>
                 </TableRow>
               );
@@ -979,7 +975,14 @@ function AgentDetailModal({
                     : " Its source code could not be read: it is not in a connected GitHub repository and the platform exposes no deployed source.";
                   return (
                     <>
-                      <Field label="Status" value={statusLabel(profile)} />
+                      <Field label="Status" value={`${statusLabel(profile)} · ${agent.status}`} />
+                      <Field label="Platform" value={platformLabel(agent.platform)} />
+                      <Field label="Owner" value={agent.ownerUserId ?? "Not assigned"} warn={!agent.ownerUserId} />
+                      <Field
+                        label="Risk"
+                        value={agent.riskLevel ? `${agent.riskLevel}${agent.riskScore != null ? ` (score ${agent.riskScore})` : ""}` : "Not scored"}
+                        warn={agent.riskLevel === "high" || agent.riskLevel === "critical"}
+                      />
                       <Field label="Agent ID" value={cloudIdOf(agent) ?? "None: not deployed to a connected cloud"} warn={!cloudIdOf(agent)} />
                       {profile.repository || agent.platform === "github" ? (
                         <Field label="Repository" value={profile.repository ?? agent.rawMetadata?.repository ?? agent.externalAgentId} />
@@ -1011,8 +1014,8 @@ function AgentDetailModal({
                       {llms.length > 0 && llms.join() !== llmCompanies(llms).join() ? (
                         <ChipList label="Models" items={llms} />
                       ) : null}
-                      <ChipList label="Applications Access" items={profile.applicationsAccess} />
-                      <ChipList label="Skills" items={profile.skills} emptyText={`No SKILL.md folders or tool definitions found in the deployed image or code.${linkHint}`} />
+                      <ChipList label="Data / Applications Access" items={profile.applicationsAccess} />
+                      <ChipList label="Tools / Skills" items={profile.skills} emptyText={`No SKILL.md folders or tool definitions found in the deployed image or code.${linkHint}`} />
                       <ChipList label="Observability" items={observabilityOf(agent)} />
                       <ChipList label="Packages" items={profile.packages} emptyText={`None found in the startup script or bundle.${linkHint}`} />
                       <Field label="Evidence from" value={profile.sources.join(" + ") || "—"} />
@@ -1047,6 +1050,47 @@ function AgentDetailModal({
                 </Section>
               )}
 
+              <Section title="Policies">
+                {agent.governingPolicies?.length ? (
+                  agent.governingPolicies.map((p: GoverningPolicy) => (
+                    <div key={p.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                      <Link href={`/${tenant}/policies`} className="min-w-0 truncate font-medium hover:underline">
+                        {p.name} <span className="text-muted-foreground">{p.version}</span>
+                      </Link>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          {p.guards} guardrail{p.guards === 1 ? "" : "s"}
+                        </span>
+                        <Badge variant="outline">
+                          {p.source === "application"
+                            ? `Application: ${agent.application?.name ?? "linked"}`
+                            : "Tenant default"}
+                        </Badge>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <Field
+                    label="Governing policy"
+                    value={
+                      agent.application
+                        ? `None: ${agent.application.name} has no active policy and there is no tenant default policy.`
+                        : "None: assign the agent to an application with a policy, or set a tenant default policy."
+                    }
+                    warn
+                  />
+                )}
+                <Field
+                  label="Policy violations"
+                  value={
+                    violationsOf(agent).length
+                      ? violationsOf(agent).map((v) => v.policy).join(", ")
+                      : "None"
+                  }
+                  warn={violationsOf(agent).length > 0}
+                />
+              </Section>
+
               <Section title="Discovery">
                 <Field
                   label="First Seen"
@@ -1064,6 +1108,12 @@ function AgentDetailModal({
                 />
               </Section>
 
+              <RecordMetadata
+                createdBy="Agent discovery"
+                createdAt={agent.createdAt}
+                updatedBy="Agent discovery"
+                updatedAt={agent.updatedAt}
+              />
               </TabsContent>
               <TabsContent
                 value="observability"

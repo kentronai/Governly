@@ -23,7 +23,7 @@ function authorized(request: NextRequest): boolean {
 
 /**
  * Polled hourly by the scheduler container; the run itself is gated to the
- * AI Radar cadence (every RADAR_INTERVAL_HOURS, default 72 = 3 days), so a
+ * AI Radar cadence (every RADAR_INTERVAL_HOURS, default 24 = daily), so a
  * restart or redeploy never triggers an early sweep. `?force=1` skips the gate.
  */
 async function run(request: NextRequest) {

@@ -78,8 +78,6 @@ export class OpenAIProviderAdapter implements ModelProviderAdapter {
         body: JSON.stringify({
           model: modelId,
           messages: [{ role: "user", content: "Reply only OK" }],
-          max_tokens: 1,
-          temperature: 0,
         }),
         cache: "no-store",
         signal: controller.signal,
@@ -331,8 +329,6 @@ export class OpenAICompatAdapter implements ModelProviderAdapter {
         body: JSON.stringify({
           model: modelId,
           messages: [{ role: "user", content: "Reply only OK" }],
-          max_tokens: 16,
-          temperature: 0,
         }),
         cache: "no-store",
         signal: AbortSignal.timeout(15_000),

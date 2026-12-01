@@ -18,13 +18,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
+import { RowActionsMenu } from "@/components/common/RowActionsMenu";
+import Pagination from "@/components/common/pagination";
 import {
   Search,
   Plus,
-  MoreHorizontal,
   Pencil,
   Eye,
   Trash2,
+  Link2,
   AlertTriangle,
   ChevronDown,
   Database,
@@ -66,6 +68,7 @@ import { isKentronEmail } from "@/lib/utils/validateEmail";
 
 
 import { PageTitle } from "@/components/common/PageHeader";
+import { LocalTime } from "@/components/common/LocalTime";
 // Display-only: "non_compliant" -> "Non compliant". Never use for stored values.
 const toLabel = (v?: string | null) =>
   v ? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, " ") : "";
@@ -164,6 +167,8 @@ export default function RisksModule({
 }: RisksModuleProps) {
   const [risks, setRisks] = useState<Risk[]>([]);
   const [search, setSearch] = useState("");
+  const [rawPage, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [levelFilter, setLevelFilter] = useState("all");
   const [severityFilter, setSeverityFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -270,6 +275,7 @@ export default function RisksModule({
       userNames[risk.owner]?.toLowerCase().includes(searchLower)
     );
   });
+  const page = Math.min(rawPage, Math.max(1, Math.ceil(filteredRisks.length / pageSize)));
 
   const handleCreate = async (
     data: Partial<Risk> & {
@@ -573,6 +579,7 @@ export default function RisksModule({
             <TableHead>Likelihood</TableHead>
             <TableHead>Status</TableHead>
             <TableHead>Owner</TableHead>
+            <TableHead>Last modified</TableHead>
             <TableHead>Controls</TableHead>
             <TableHead>Actions</TableHead>
           </TableRow>
@@ -582,7 +589,7 @@ export default function RisksModule({
             <>
               <TableRow>
                 <TableCell
-                  colSpan={9}
+                  colSpan={10}
                   className="text-center py-12 text-muted-foreground"
                 >
                   Loading Risk...
@@ -593,7 +600,7 @@ export default function RisksModule({
           {!isLoadingRisk && filteredRisks.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={9}
+                colSpan={10}
                 className="text-center py-12 text-muted-foreground"
               >
                 {search || filtersActive
@@ -602,7 +609,7 @@ export default function RisksModule({
               </TableCell>
             </TableRow>
           ) : (
-            filteredRisks.map((risk) => (
+            filteredRisks.slice((page - 1) * pageSize, page * pageSize).map((risk) => (
               <TableRow key={risk.id} className="">
                 <TableCell className="max-w-[280px] font-medium">
                   <div className="flex items-center gap-2" title={risk.riskName}>
@@ -654,59 +661,32 @@ export default function RisksModule({
                 <TableCell>
                   {userNames[risk.owner] || risk.owner}
                 </TableCell>
-                <TableCell>
-                  <Button
-                    variant="link"
-                    size="sm"
-                    className="h-auto p-0"
-                    onClick={() => setLinkTarget({ risk, type: "control" })}
-                  >
-                    View controls ({linkCounts[risk.id]?.control ?? 0})
-                  </Button>
+                <TableCell className="whitespace-nowrap text-xs">
+                  <div>{userNames[risk.updatedBy ?? risk.createdBy ?? ""] || risk.updatedBy || risk.createdBy || "—"}</div>
+                  <LocalTime value={risk.updatedAt} className="text-muted-foreground" />
                 </TableCell>
                 <TableCell>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon">
-                        <MoreHorizontal className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        onClick={() => {
-                          router.push(`${pathname}/${risk.id}`);
-                        }}
-                      >
-                        <Eye className="mr-2 h-4 w-4" />
-                        View
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setSelectedRisk(risk);
-                          setIsEditModalOpen(true);
-                        }}
-                      >
-                        <Pencil className="mr-2 h-4 w-4" />
-                        Edit
-                      </DropdownMenuItem>
-                      {/* ponytail: "Linked policies" hidden for now; RiskLinksDialog type="policy" still works. */}
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setSelectedRisk(risk);
-                          setIsDeleteModalOpen(true);
-                        }}
-                      >
-                        <Trash2 className="mr-2 h-4 w-4" />
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  {linkCounts[risk.id]?.control ?? 0}
+                </TableCell>
+                <TableCell>
+                  <RowActionsMenu
+                    items={[
+                      { label: "View", icon: Eye, onSelect: () => router.push(`${pathname}/${risk.id}`) },
+                      { label: "Edit", icon: Pencil, onSelect: () => { setSelectedRisk(risk); setIsEditModalOpen(true); } },
+                      { label: `Linked controls (${linkCounts[risk.id]?.control ?? 0})`, icon: Link2, onSelect: () => setLinkTarget({ risk, type: "control" }) },
+                      // ponytail: "Linked policies" hidden for now; RiskLinksDialog type="policy" still works.
+                      { label: "Delete", icon: Trash2, destructive: true, onSelect: () => { setSelectedRisk(risk); setIsDeleteModalOpen(true); } },
+                    ]}
+                  />
                 </TableCell>
               </TableRow>
             ))
           )}
         </TableBody>
       </Table>
+      {filteredRisks.length > pageSize && (
+        <Pagination page={page} setPage={setPage} totalPages={Math.ceil(filteredRisks.length / pageSize)} pageSize={pageSize} setPageSize={setPageSize} />
+      )}
 
       {/* Modals */}
       <RiskModal

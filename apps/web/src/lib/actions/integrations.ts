@@ -6,11 +6,13 @@
 
 import { requireTenantMember } from "@/lib/server/tenant-access";
 import { db, integrations, tenants } from "@db";
+import { purgeRepoModelsIfGithubGone } from "@/lib/server/github/model-scan";
 import { eq, and } from "drizzle-orm";
 import { auth } from "@clerk/nextjs/server";
 import { createAuditEvent } from "@/lib/server/audit";
 import { ensureEnvIntegrations } from "@/lib/server/nango/env-integrations";
 import { encryptSecret } from "@/lib/server/crypto";
+import { NETWORK_LOG_PROVIDERS } from "@/lib/network-log-providers";
 
 export interface CreateIntegrationInput {
   tenantSlug: string;
@@ -83,6 +85,11 @@ const DEFAULT_CATALOG_ENTRIES: CatalogEntryDefinition[] = [
     description:
       "Streams LangSmith execution traces, runs, prompts, tool calls, tokens, cost, latency, and errors into the Observability dashboard.",
   },
+  ...Object.entries(NETWORK_LOG_PROVIDERS).map(([name, p]) => ({
+    name,
+    category: "network_security",
+    description: p.description,
+  })),
 ];
 
 function withoutCredentials<T extends { credentialsEncrypted?: unknown }>(row: T) {
@@ -363,11 +370,19 @@ export const clearIntegrationCredentials = async (
   const { userId } = await auth();
   if (!userId) throw new Error("Authentication required");
   const tenantRow = [await resolveTenant(tenantSlugOrId)];
+  const current = await db.query.integrations.findFirst({
+    where: and(eq(integrations.id, id), eq(integrations.tenantId, tenantRow[0].id)),
+    columns: { configuration: true },
+  });
+  // Keep how the card connects (its Nango provider key): wiping it turned the
+  // GitHub card into a "Credentials JSON" box after every Revoke.
+  const nangoProviderKey = (current?.configuration as { nangoProviderKey?: unknown } | null)
+    ?.nangoProviderKey;
   const [integration] = await db
     .update(integrations)
     .set({
       credentialsEncrypted: null,
-      configuration: {},
+      configuration: typeof nangoProviderKey === "string" ? { nangoProviderKey } : {},
       isCredentialsAdded: false,
       isEnabled: false,
       updatedBy: userId,
@@ -396,6 +411,7 @@ export const deleteIntegration = async (tenantSlugOrId: string, id: string) => {
   if (deletedIntegration.length === 0) {
     throw new Error("Integration not found");
   }
+  await purgeRepoModelsIfGithubGone(tenantId);
 
   try {
     await createAuditEvent({

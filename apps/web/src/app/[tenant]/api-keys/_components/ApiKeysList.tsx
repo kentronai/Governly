@@ -13,7 +13,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Search, Plus, Copy, Check, Ban, Trash2, Key } from "lucide-react";
+import { Search, Plus, Copy, Check, Ban, Trash2, Key, Eye } from "lucide-react";
+import { RowActionsMenu } from "@/components/common/RowActionsMenu";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   createApiKey,
   revokeApiKey,
@@ -24,6 +26,8 @@ import { ApiKeyDisplayModal } from "./ApiKeyDisplayModal";
 import { DeleteConfirmationModal } from "@/components/common/DeleteConfirmationModal";
 
 import { PageTitle } from "@/components/common/PageHeader";
+import { RecordMetadata } from "@/components/common/RecordMetadata";
+import Pagination from "@/components/common/pagination";
 interface ApiKey {
   id: string;
   name: string;
@@ -35,6 +39,7 @@ interface ApiKey {
   expiresAt?: string | null;
   revokedAt?: string | null;
   createdAt: string;
+  updatedAt?: string | null;
   user_createdBy?: {
     name?: string | null;
     email?: string | null;
@@ -60,8 +65,11 @@ export function ApiKeysList({ initialKeys, tenant, tenantId, userId }: Props) {
   const [isDisplayModalOpen, setIsDisplayModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<ApiKey | null>(null);
+  const [viewingKey, setViewingKey] = useState<ApiKey | null>(null);
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<string>("");
   const [copiedKeyId, setCopiedKeyId] = useState<string>("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const filteredKeys = keys.filter(
     (k) =>
@@ -160,7 +168,7 @@ export function ApiKeysList({ initialKeys, tenant, tenantId, userId }: Props) {
           type="search"
           placeholder="Search API keys..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           className="pl-10"
         />
         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -190,7 +198,7 @@ export function ApiKeysList({ initialKeys, tenant, tenantId, userId }: Props) {
               </TableCell>
             </TableRow>
           ) : (
-            filteredKeys.map((key) => {
+            filteredKeys.slice((page - 1) * pageSize, page * pageSize).map((key) => {
               const expired = isExpired(key.expiresAt);
               const isInactive = !key.isActive || expired || key.revokedAt;
 
@@ -220,31 +228,31 @@ export function ApiKeysList({ initialKeys, tenant, tenantId, userId }: Props) {
                   </TableCell>
 
                   <TableCell>
-                    <div className="flex gap-2 ">
-                      {key.isActive && !key.revokedAt && !expired && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleRevoke(key.id)}
-                          disabled={isPending}
-                          title="Revoke key"
-                        >
-                          <Ban className="h-4 w-4 text-orange-500" />
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => {
-                          setSelectedKey(key);
-                          setIsDeleteModalOpen(true);
-                        }}
-                        disabled={isPending}
-                        title="Delete key"
-                      >
-                        <Trash2 className="h-4 w-4 text-red-500" />
-                      </Button>
-                    </div>
+                    <RowActionsMenu
+                      label={`Actions for ${key.name}`}
+                      items={[
+                        { label: "View", icon: Eye, onSelect: () => setViewingKey(key) },
+                        {
+                          label: "Revoke",
+                          icon: Ban,
+                          destructive: true,
+                          hidden: !(key.isActive && !key.revokedAt && !expired),
+                          disabled: isPending,
+                          confirm: `Revoke "${key.name}"? Requests using it will be rejected.`,
+                          onSelect: () => handleRevoke(key.id),
+                        },
+                        {
+                          label: "Delete",
+                          icon: Trash2,
+                          destructive: true,
+                          disabled: isPending,
+                          onSelect: () => {
+                            setSelectedKey(key);
+                            setIsDeleteModalOpen(true);
+                          },
+                        },
+                      ]}
+                    />
                   </TableCell>
                 </TableRow>
               );
@@ -252,6 +260,15 @@ export function ApiKeysList({ initialKeys, tenant, tenantId, userId }: Props) {
           )}
         </TableBody>
       </Table>
+      {filteredKeys.length > pageSize && (
+        <Pagination
+          page={page}
+          setPage={setPage}
+          totalPages={Math.ceil(filteredKeys.length / pageSize)}
+          pageSize={pageSize}
+          setPageSize={setPageSize}
+        />
+      )}
 
       {/* Stats */}
       <div className="flex gap-4 text-sm text-muted-foreground">
@@ -280,6 +297,42 @@ export function ApiKeysList({ initialKeys, tenant, tenantId, userId }: Props) {
           setNewlyCreatedKey("");
         }}
       />
+
+      <Dialog open={!!viewingKey} onOpenChange={(o) => !o && setViewingKey(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{viewingKey?.name}</DialogTitle>
+          </DialogHeader>
+          {viewingKey && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+              <dt className="text-muted-foreground">Key</dt>
+              <dd><code>{viewingKey.keyPrefix}...</code></dd>
+              <dt className="text-muted-foreground">Permissions</dt>
+              <dd>{viewingKey.permissions.join(", ") || "None"}</dd>
+              <dt className="text-muted-foreground">Rate limit</dt>
+              <dd>{viewingKey.rateLimitPerMinute ? `${viewingKey.rateLimitPerMinute}/min` : "Default"}</dd>
+              <dt className="text-muted-foreground">Last used</dt>
+              <dd>{formatDate(viewingKey.lastUsedAt) || "Never"}</dd>
+              <dt className="text-muted-foreground">Expires</dt>
+              <dd>{formatDate(viewingKey.expiresAt) || "Never"}</dd>
+              {viewingKey.revokedAt && (
+                <>
+                  <dt className="text-muted-foreground">Revoked</dt>
+                  <dd>{formatDate(viewingKey.revokedAt)}</dd>
+                </>
+              )}
+            </dl>
+          )}
+          {viewingKey && (
+            <RecordMetadata
+              createdBy={viewingKey.user_createdBy?.name || viewingKey.user_createdBy?.email}
+              createdAt={viewingKey.createdAt}
+              updatedBy={viewingKey.revokedAt ? viewingKey.user_revokedBy?.name || viewingKey.user_revokedBy?.email : null}
+              updatedAt={viewingKey.updatedAt ?? viewingKey.revokedAt}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <DeleteConfirmationModal
         isOpen={isDeleteModalOpen}

@@ -3,6 +3,7 @@
 ## Getting started
 
 - [Self-hosting](self-hosting.md): install with one command, HTTPS, Clerk, upgrades, backups, troubleshooting
+- [Deploy to the cloud](deploy.md): one-click AWS, Azure, Google Cloud, Render and Railway, status and redeploys
 - [Configuration](configuration.md): every `.env` setting
 - [Setup skill for coding agents](SKILL.md): hand this to Claude Code, Codex or Cursor
 
@@ -14,6 +15,7 @@
 - [Policy enforcement and evidence](REAL_POLICY_ENFORCEMENT.md)
 - [Governance engine](governance-engine.md)
 - [Datasets and Test Runs](test-runs.md): test an application's guardrails and answer quality
+- [AI Trust Center report](ai-trust-center-report.md): a PDF of your AI models, training policy, frameworks and sub-processors
 
 ## Architecture
 

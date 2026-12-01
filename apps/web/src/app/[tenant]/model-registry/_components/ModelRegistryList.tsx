@@ -15,21 +15,16 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { RowActionsMenu } from "@/components/common/RowActionsMenu";
 import {
   Search,
   Plus,
   Pencil,
   Trash2,
   CheckCircle2,
-  MoreHorizontal,
   Eye,
   Box,
+  BookOpen,
 } from "lucide-react";
 import {
   createProviderModel,
@@ -83,6 +78,7 @@ interface Props {
 }
 import toast from "react-hot-toast";
 import { PageHeader } from "@/components/common/PageHeader";
+import Pagination from "@/components/common/pagination";
 
 export function ModelRegistryList({
   initialModels,
@@ -93,6 +89,8 @@ export function ModelRegistryList({
   const router = useRouter();
   const [models, setModels] = useState(initialModels);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [isPending, startTransition] = useTransition();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -106,6 +104,9 @@ export function ModelRegistryList({
       m.displayName?.toLowerCase().includes(search.toLowerCase()) ||
       m.provider.toLowerCase().includes(search.toLowerCase()),
   );
+  const totalPages = Math.max(1, Math.ceil(filteredModels.length / pageSize));
+  const current = Math.min(page, totalPages);
+  const pageModels = filteredModels.slice((current - 1) * pageSize, current * pageSize);
 
   const getAvailabilityStatusColor = (status?: string | null) => {
     switch (status) {
@@ -212,16 +213,24 @@ export function ModelRegistryList({
         title="Organization Approved Models"
         description="Browse and manage approved AI models for your organization"
         actions={
-          <Button
-            onClick={() => {
-              setSelectedModel(null);
-              setIsModalOpen(true);
-            }}
-            disabled={isPending}
-          >
-            <Plus className="h-4 w-4 mr-2" />
-            Add Model
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" asChild>
+              <Link href={`/${tenant}/model-registry/catalog`}>
+                <BookOpen className="h-4 w-4 mr-2" />
+                Browse catalog
+              </Link>
+            </Button>
+            <Button
+              onClick={() => {
+                setSelectedModel(null);
+                setIsModalOpen(true);
+              }}
+              disabled={isPending}
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Add Model
+            </Button>
+          </div>
         }
       />
 
@@ -231,7 +240,10 @@ export function ModelRegistryList({
           type="search"
           placeholder="Search models by name, provider, or ID..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           className="pl-10"
         />
         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 stroke-muted-foreground" />
@@ -264,7 +276,7 @@ export function ModelRegistryList({
               </TableCell>
             </TableRow>
           ) : (
-            filteredModels.map((model) => (
+            pageModels.map((model) => (
               <TableRow key={model.id}>
                 <TableCell className="font-medium">
                   <div className="flex items-center gap-2">
@@ -325,51 +337,46 @@ export function ModelRegistryList({
                   </Badge>
                 </TableCell>
                 <TableCell>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Actions for ${model.displayName || model.modelId}`}
-                        disabled={isPending}
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        onClick={() => router.push(reportPath(model))}
-                      >
-                        <Eye className="mr-2 h-4 w-4" />
-                        View report
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => {
+                  <RowActionsMenu
+                    label={`Actions for ${model.displayName || model.modelId}`}
+                    items={[
+                      { label: "View report", icon: Eye, disabled: isPending, onSelect: () => router.push(reportPath(model)) },
+                      {
+                        label: "Edit",
+                        icon: Pencil,
+                        disabled: isPending,
+                        onSelect: () => {
                           setSelectedModel(model);
                           setIsModalOpen(true);
-                        }}
-                      >
-                        <Pencil className="mr-2 h-4 w-4" />
-                        Edit
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        className="text-red-600 focus:text-red-600"
-                        onClick={() => {
+                        },
+                      },
+                      {
+                        label: "Delete",
+                        icon: Trash2,
+                        destructive: true,
+                        disabled: isPending,
+                        onSelect: () => {
                           setSelectedModel(model);
                           setIsDeleteModalOpen(true);
-                        }}
-                      >
-                        <Trash2 className="mr-2 h-4 w-4" />
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                        },
+                      },
+                    ]}
+                  />
                 </TableCell>
               </TableRow>
             ))
           )}
         </TableBody>
       </Table>
+      {filteredModels.length > 0 && (
+        <Pagination
+          page={current}
+          setPage={setPage}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          setPageSize={setPageSize}
+        />
+      )}
 
 
       {/* Modals */}

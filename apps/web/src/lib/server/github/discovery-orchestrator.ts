@@ -51,6 +51,7 @@ import { detectOwnership } from "@/lib/server/agents/ownership-engine";
 import { generateRecommendations } from "@/lib/server/agents/recommendations-engine";
 import { syncAgentPolicyEvaluations } from "@/lib/server/policy-enforcement/agent-policy-sync";
 import type { CorrelatedAgent } from "@/lib/server/aws/correlation";
+import { scanReposForModels } from "./model-scan";
 import { hostedDeploysByRepo, type HostedDeploy } from "./hosting";
 import {
   commitAuthor,
@@ -182,13 +183,16 @@ export function serverNameUrl(texts: string[]): string | null {
  * a manifest names one (e.g. owluc.com -> app.owluc.com).
  */
 async function appUrl(conn: GithubConnection, repo: GithubRepo, all: GithubTreeEntry[]) {
-  if (!repo.homepage) {
-    // No website set on the repo: the domain its own nginx config serves is the app's host.
-    const proxies = all
-      .filter((e) => /(^|\/)nginx[^/]*\.conf$/i.test(e.path) && e.path.split("/").length <= 3 && !RETIRED_PATH.test(e.path))
-      .slice(0, 2);
-    return serverNameUrl((await Promise.all(proxies.map((e) => getBlobText(conn, repo, e)))).filter((t): t is string => Boolean(t)));
-  }
+  // The domain the repo's own nginx config serves is where its code actually
+  // runs, so it wins over the GitHub website (often a marketing domain). It is
+  // also what links the repo to its EC2 host when their names differ.
+  const proxies = all
+    .filter((e) => /(^|\/)nginx[^/]*\.conf$/i.test(e.path) && e.path.split("/").length <= 3 && !RETIRED_PATH.test(e.path))
+    .slice(0, 2);
+  const served = serverNameUrl(
+    (await Promise.all(proxies.map((e) => getBlobText(conn, repo, e)))).filter((t): t is string => Boolean(t)),
+  );
+  if (served || !repo.homepage) return served;
   const files = all
     .filter((e) => /^(README|CHANGELOG)[^/]*$/i.test(e.path) || isEnvExample(e.path) || /(^|\/)manifest\.json$/i.test(e.path))
     .slice(0, 6);
@@ -608,6 +612,11 @@ export async function runGithubDiscoveryScan(
         .set({ status: "inactive", updatedAt: now })
         .where(inArray(agents.id, retire));
     }
+
+    // Model Registry: flag models used in these repos (best effort, never fails discovery).
+    await scanReposForModels(tenantId, conn, triggeredBy, repos).catch((e) =>
+      console.error("[github-discovery] model scan failed:", e),
+    );
 
     const resourcesScanned = { github_repository: repos.length };
     const agentsDiscovered = ownRepoNames.length + linked;

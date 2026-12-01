@@ -60,6 +60,16 @@ import type { Integration } from "@/lib/api/integrations";
 import { NangoConnectButton } from "@/components/integrations/NangoConnectButton";
 
 import { PageTitle } from "@/components/common/PageHeader";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
+import { RecordViewDialog } from "@/components/common/RecordViewDialog";
+import { ImportLogsCard } from "@/components/shadow-ai/ShadowAiGovernance";
+import { getNetworkLogFindings } from "@/lib/actions/shadow-ai";
+import { NETWORK_LOG_PROVIDERS, isNetworkLogProvider } from "@/lib/network-log-providers";
 import providerCatalog from "@/lib/integrations/provider-catalog.json";
 import { isGithubProviderKey, tabOf } from "@/lib/integrations/categories";
 
@@ -146,6 +156,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   observability: "Observability & Tracing",
   developer_tools: "Developer Tools",
   identity_security: "Identity & Security",
+  network_security: "Network Security (Proxy & DNS)",
   communication: "Communication",
   productivity: "Productivity & Content",
   crm_sales: "CRM & Sales",
@@ -173,6 +184,7 @@ const DISCOVERY_INTEGRATIONS = new Set([
   DATABRICKS_UNITY_CATALOG,
   CREWAI,
   LANGSMITH,
+  ...Object.keys(NETWORK_LOG_PROVIDERS),
 ]);
 
 // Discovery providers connect through the self-hosted Nango Connect popup.
@@ -227,9 +239,12 @@ type CredentialState = {
   azureClientSecret: string;
   gcpProjectId: string;
   gcpServiceAccountJson: string;
+  /** Named fields of a proxy/DNS provider (NETWORK_LOG_PROVIDERS). */
+  extra: Record<string, string>;
 };
 
 const EMPTY_CREDENTIALS: CredentialState = {
+  extra: {},
   apiKey: "",
   apiSecret: "",
   hostUrl: "",
@@ -424,7 +439,7 @@ export default function IntegrationsPage() {
     integrations.forEach((i) => add(i.category));
     providerCatalog
       .filter((p) => !live.has(normalizeName(p.name)))
-      .forEach((p) => add(tabOf(p.category)));
+      .forEach((p) => add(tabOf(p.category, p.key)));
     return counts;
   }, [integrations]);
 
@@ -465,7 +480,7 @@ export default function IntegrationsPage() {
     const query = search.trim().toLowerCase();
     if (status === "enabled") return [];
     return providerCatalog
-      .filter((p) => category === "all" || tabOf(p.category) === category)
+      .filter((p) => category === "all" || tabOf(p.category, p.key) === category)
       .filter((p) => !live.has(normalizeName(p.name)))
       .filter((p) => !query || p.name.toLowerCase().includes(query));
   }, [integrations, category, status, search]);
@@ -580,10 +595,17 @@ export default function IntegrationsPage() {
     if (selected.name === "Snowflake") {
       return Boolean(credentials.hostUrl.trim() && credentials.apiKey.trim());
     }
-    try {
-      return Boolean(
-        credentials.json.trim() && JSON.parse(credentials.json.trim()),
+    if (isNetworkLogProvider(selected.name)) {
+      return NETWORK_LOG_PROVIDERS[selected.name].fields.every((f) =>
+        credentials.extra[f.key]?.trim(),
       );
+    }
+    // A plain key/token is accepted as-is (stored as {apiKey}); JSON only
+    // needs to parse when it looks like JSON.
+    const raw = credentials.json.trim();
+    if (!raw.startsWith("{")) return Boolean(raw);
+    try {
+      return Boolean(JSON.parse(raw));
     } catch {
       return false;
     }
@@ -721,7 +743,11 @@ export default function IntegrationsPage() {
         );
       } else {
         let secret: Record<string, unknown>;
-        if (["OpenAI", "Anthropic", "Cohere"].includes(selected.name)) {
+        if (isNetworkLogProvider(selected.name)) {
+          secret = Object.fromEntries(
+            Object.entries(credentials.extra).map(([k, v]) => [k, v.trim()]),
+          );
+        } else if (["OpenAI", "Anthropic", "Cohere"].includes(selected.name)) {
           secret = { apiKey: credentials.apiKey };
         } else if (selected.name === "Snowflake") {
           secret = {
@@ -729,14 +755,20 @@ export default function IntegrationsPage() {
             apiKey: credentials.apiKey,
           };
         } else {
-          secret = JSON.parse(credentials.json);
+          const raw = credentials.json.trim();
+          secret = raw.startsWith("{") ? JSON.parse(raw) : { apiKey: raw };
         }
         await runIntegrationAction("saveEncryptedCredentials", {
           tenantSlugOrId: tenant.id,
           integrationId: selected.id,
           credentials: secret,
         });
-        successToast("", "Integration", "connected");
+        if (isNetworkLogProvider(selected.name)) {
+          // First pull right away, so the admin sees whether the key works.
+          await runDiscovery(selected);
+        } else {
+          successToast("", "Integration", "connected");
+        }
       }
       setDialogOpen(false);
       setSelected(null);
@@ -797,13 +829,27 @@ export default function IntegrationsPage() {
         "",
         "",
         "",
-        `Discovery complete — ${result.agentsDiscovered} agents found`,
+        isNetworkLogProvider(integration.name)
+          ? `${integration.name} synced — ${result.agentsDiscovered} AI services found on company laptops`
+          : `Discovery complete — ${result.agentsDiscovered} agents found`,
       );
       await load();
     } catch (error) {
       errorToast(error instanceof Error ? error.message : "Discovery failed");
     } finally {
       setRunning(null);
+    }
+  };
+
+  const [logs, setLogs] = useState<{
+    source: string;
+    rows: Awaited<ReturnType<typeof getNetworkLogFindings>>;
+  } | null>(null);
+  const viewLogs = async (source: string) => {
+    try {
+      setLogs({ source, rows: await getNetworkLogFindings(source) });
+    } catch (error) {
+      errorToast(error instanceof Error ? error.message : "Could not load logs");
     }
   };
 
@@ -1048,10 +1094,19 @@ export default function IntegrationsPage() {
               const connectionPending =
                 !hasProviderConnection && integration.syncStatus === "pending";
               const connected = hasProviderConnection && !connectionFailed;
+              // A stored connection whose last sync was rejected (expired/revoked token).
+              const needsReconnect =
+                connected &&
+                integration.syncStatus === "failed" &&
+                /\b40[13]\b|bad credentials|unauthori[sz]ed|forbidden|expired|revoked|invalid (token|credential)/i.test(
+                  integration.errorMessage ?? "",
+                );
 
               const hasWarnings = connected && Boolean(integration.errorMessage);
               const statusText = connectionFailed
                 ? "Connection failed"
+                : needsReconnect
+                  ? "Reconnect needed"
                 : connectionPending
                   ? "Checking connection…"
                   : connected
@@ -1074,13 +1129,13 @@ export default function IntegrationsPage() {
                     <p
                       className={cn(
                         "mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted-foreground",
-                        connectionFailed && "text-destructive",
+                        (connectionFailed || needsReconnect) && "text-destructive",
                       )}
                     >
                       <span
                         className={cn(
                           "h-1.5 w-1.5 shrink-0 rounded-full",
-                          connectionFailed
+                          connectionFailed || needsReconnect
                             ? "bg-destructive"
                             : hasWarnings
                               ? "bg-amber-500"
@@ -1090,7 +1145,7 @@ export default function IntegrationsPage() {
                         )}
                       />
                       <span>{statusText}</span>
-                      {connected && integration.lastSyncAt ? (
+                      {connected && !needsReconnect && integration.lastSyncAt ? (
                         <>
                           <span aria-hidden>·</span>
                           <span>Last sync</span>
@@ -1175,6 +1230,13 @@ export default function IntegrationsPage() {
                               Test Connection
                             </DropdownMenuItem>
                           ) : null}
+                          {isNetworkLogProvider(integration.name) ? (
+                            <DropdownMenuItem
+                              onSelect={() => void viewLogs(integration.name)}
+                            >
+                              View logs
+                            </DropdownMenuItem>
+                          ) : null}
                           {integration.errorMessage ? (
                             <DropdownMenuItem onSelect={() => setIssueFor(integration)}>
                               View details
@@ -1214,7 +1276,7 @@ export default function IntegrationsPage() {
                     {provider.name}
                   </CardTitle>
                   <p className="mt-0.5 truncate text-xs capitalize text-muted-foreground">
-                    {categoryLabel(tabOf(provider.category))}
+                    {categoryLabel(tabOf(provider.category, provider.key))}
                   </p>
                 </div>
                 <Badge variant="secondary" className="shrink-0">
@@ -1578,6 +1640,24 @@ export default function IntegrationsPage() {
                     autoComplete="new-password"
                   />
                 </FormField>
+              ) : selected && isNetworkLogProvider(selected.name) ? (
+                <>
+                  {NETWORK_LOG_PROVIDERS[selected.name].fields.map((f) => (
+                    <FormField key={f.key} label={f.label} required help={f.help}>
+                      <Input
+                        type={f.secret ? "password" : "text"}
+                        value={credentials.extra[f.key] ?? ""}
+                        onChange={(event) =>
+                          setCredential("extra", {
+                            ...credentials.extra,
+                            [f.key]: event.target.value,
+                          })
+                        }
+                        autoComplete={f.secret ? "new-password" : "off"}
+                      />
+                    </FormField>
+                  ))}
+                </>
               ) : selected?.name === "Snowflake" ? (
                 <>
                   <FormField label="Host URL" required>
@@ -1602,18 +1682,18 @@ export default function IntegrationsPage() {
                 </>
               ) : (
                 <FormField
-                  label="Credentials JSON"
+                  label="API key or token"
                   required
-                  help="Enter the provider credential object. NORIX encrypts the complete object at rest."
+                  help="Paste the key or token. For providers that need several fields, paste a JSON object instead. NORIX encrypts it at rest."
                 >
                   <Textarea
-                    rows={6}
+                    rows={4}
                     value={credentials.json}
                     onChange={(event) =>
                       setCredential("json", event.target.value)
                     }
-                    placeholder='{"apiKey":"..."}'
-                    className="font-mono text-xs"
+                    placeholder="Paste key or token"
+                    className="break-all font-mono text-xs [field-sizing:fixed]"
                   />
                 </FormField>
               )}
@@ -1715,6 +1795,36 @@ export default function IntegrationsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {logs && (
+        <RecordViewDialog
+          open
+          onClose={() => setLogs(null)}
+          title={`${logs.source} logs`}
+          fields={
+            logs.rows.length
+              ? logs.rows.map((r): [string, React.ReactNode] => [
+                  r.machine,
+                  `${r.tool} · ${r.detail}`,
+                ])
+              : [["Nothing yet", "No AI use from company laptops found in this source so far."]]
+          }
+        />
+      )}
+      <div className="mx-auto w-full max-w-[1600px] px-5 pb-5">
+        <Accordion type="single" collapsible>
+          <AccordionItem value="advanced">
+            <AccordionTrigger>Advanced: upload a proxy or DNS log file</AccordionTrigger>
+            <AccordionContent className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                Only needed for tools that can&apos;t be connected above, such as
+                Zscaler (it has no API for web logs). Export the log from your tool and
+                upload it here. Results show under Shadow AI and in View logs.
+              </p>
+              <ImportLogsCard onImported={() => {}} />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      </div>
     </div>
   );
 }

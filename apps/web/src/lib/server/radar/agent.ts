@@ -19,6 +19,7 @@ import {
   type RadarModel,
 } from "./llm";
 import { parseFeed, type FeedItem } from "./feeds";
+import { RADAR_JURISDICTIONS } from "./jurisdictions";
 import { SearchUnavailableError, searchEnabled, searchOfficialUrls } from "./search";
 import {
   INSTRUMENT_TYPES,
@@ -51,7 +52,7 @@ const RUN_LOCK_MS = 3 * 60 * 60 * 1000;
 const DISCOVERY_RETRY_DAYS = 14;
 const DISCOVERY_PER_RUN = 150;
 const HOST_GAP_MS = 500;
-export const RADAR_INTERVAL_HOURS = Number(process.env.RADAR_INTERVAL_HOURS) || 72;
+export const RADAR_INTERVAL_HOURS = Number(process.env.RADAR_INTERVAL_HOURS) || 24;
 
 /** AI Radar is on unless the server sets RADAR_ENABLED=false (the model is optional, so it needs no other setup). */
 export const radarEnabled = () => process.env.RADAR_ENABLED?.trim().toLowerCase() !== "false";
@@ -261,6 +262,8 @@ export async function startRadarRun(opts: {
 }
 
 async function executeRun(runId: string, model: RadarModel, modelSetup: string[]) {
+  // Watch every known jurisdiction; new rows get their sources discovered below.
+  await db.insert(radarCoverage).values(RADAR_JURISDICTIONS).onConflictDoNothing();
   // Tier 1 first, so a partial run still covers what matters most.
   const coverage = await db
     .select()

@@ -4,12 +4,7 @@ import { useState, useTransition, useEffect, useCallback } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { RowActionsMenu } from "@/components/common/RowActionsMenu";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -24,7 +19,6 @@ import { useTenant } from "@/contexts/TenantContext";
 import { formatTimestamp } from "@/utils/formatTime";
 import {
   Search,
-  MoreHorizontal,
   Pencil,
   FolderOpen,
   Plus,
@@ -41,6 +35,7 @@ import { successToast, errorToast } from "@/lib/utils/toast";
 import ApplicationLoader from "./ApplicationLoader";
 import Pagination from "@/components/common/pagination";
 import { PageHeader } from "@/components/common/PageHeader";
+import { GenerateTrustCenterReport } from "@/components/trust-center/GenerateTrustCenterReport";
 
 // These dialogs are not needed until the user opens them. Keeping them out of
 // the initial applications bundle materially reduces cold dev compilation.
@@ -264,13 +259,17 @@ export function ApplicationsList({ tenant, tenantId, userId }: Props) {
         title="Applications"
         description="Centrally manage and govern every AI application with confidence."
         actions={
-          <Button
-            onClick={() => setIsCreateModalOpen(true)}
-            disabled={isPending}
-          >
-            <Plus className="h-4 w-4 mr-2" />
-            Create Application
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Admins only: the component renders nothing for other users. */}
+            <GenerateTrustCenterReport tenantSlug={tenant} variant="outline" />
+            <Button
+              onClick={() => setIsCreateModalOpen(true)}
+              disabled={isPending}
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Create Application
+            </Button>
+          </div>
         }
       />
 
@@ -376,43 +375,13 @@ export function ApplicationsList({ tenant, tenantId, userId }: Props) {
                     </TableCell>
 
                     <TableCell className="">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSelectedApp(app);
-                              setIsViewModalOpen(true);
-                            }}
-                          >
-                            <Eye className="mr-2 h-4 w-4" />
-                            View
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSelectedApp(app);
-                              setIsEditModalOpen(true);
-                            }}
-                          >
-                            <Pencil className="mr-2 h-4 w-4" />
-                            Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSelectedApp(app);
-                              setIsArchiveModalOpen(true);
-                            }}
-                            // className="text-gray-600"
-                          >
-                            <Archive className="mr-2 h-4 w-4" />
-                            Archive
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <RowActionsMenu
+                        items={[
+                          { label: "View", icon: Eye, onSelect: () => { setSelectedApp(app); setIsViewModalOpen(true); } },
+                          { label: "Edit", icon: Pencil, onSelect: () => { setSelectedApp(app); setIsEditModalOpen(true); } },
+                          { label: "Archive", icon: Archive, destructive: true, onSelect: () => { setSelectedApp(app); setIsArchiveModalOpen(true); } },
+                        ]}
+                      />
                     </TableCell>
                   </TableRow>
                 ))

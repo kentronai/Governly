@@ -7,6 +7,8 @@ import {
 } from "@testing-library/react";
 import IntegrationsPage from "./page";
 
+jest.mock("@/lib/actions/shadow-ai", () => ({ getNetworkLogFindings: jest.fn() }));
+jest.mock("@/components/shadow-ai/ShadowAiGovernance", () => ({ ImportLogsCard: () => null }));
 jest.mock("@/contexts/TenantContext", () => ({
   useTenant: () => ({
     tenant: { id: "tenant-1", slug: "tenant-slug" },

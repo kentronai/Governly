@@ -21,8 +21,10 @@ import {
 import { getModelScanResultsByUrl } from "@/lib/actions/model-scans";
 import { getProviderModelById } from "@/lib/actions/provider-models";
 import { LocalTime } from "@/components/common/LocalTime";
+import { RecordMetadata } from "@/components/common/RecordMetadata";
 
 import { PageTitle } from "@/components/common/PageHeader";
+import { modelPageUrl } from "@/lib/llm-providers";
 interface SecurityFinding {
   id: string;
   type: string;
@@ -92,6 +94,8 @@ interface ProviderModel {
   updatedBy: string | null;
   createdAt: string;
   updatedAt: string;
+  createdByName?: string | null;
+  updatedByName?: string | null;
 }
 
 export default function ModelReportPage() {
@@ -307,6 +311,7 @@ export default function ModelReportPage() {
   }
 
   console.log("Rendering main content");
+  const pageUrl = model ? modelPageUrl(model.provider, model.modelId, model.modelUrl) : null;
   return (
     <div className="p-6">
       <div className="">
@@ -382,9 +387,9 @@ export default function ModelReportPage() {
                   </p>
                   <Badge
                     variant="outline"
-                    className="text-xs bg-yellow-500/10 text-yello5-800"
+                    className="text-xs bg-yellow-500/10 text-yellow-600"
                   >
-                    {model.riskLevel}
+                    {model.riskLevel || "N/A"}
                   </Badge>
                 </div>
                 <div>
@@ -393,18 +398,50 @@ export default function ModelReportPage() {
                   </p>
                   <p className="text-sm ">{model.purposeUseCase}</p>
                 </div>
-                <div className="md:col-span-2 lg:col-span-3">
+                <div>
                   <p className="text-sm font-medium text-muted-foreground">
-                    Model URL
+                    Context Window
                   </p>
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm  font-mono break-all">
-                      {model.modelUrl}
-                    </p>
-                    <ExternalLink className="h-4 w-4 text-muted-foreground" />
-                  </div>
+                  <p className="text-sm">
+                    {model.contextWindowTokens
+                      ? `${model.contextWindowTokens.toLocaleString("en-US")} tokens`
+                      : "-"}
+                  </p>
                 </div>
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">
+                    Cost / 1K (in / out)
+                  </p>
+                  <p className="text-sm">
+                    {model.inputCostPer1K || model.outputCostPer1K
+                      ? `$${model.inputCostPer1K ?? "-"} / $${model.outputCostPer1K ?? "-"}`
+                      : "-"}
+                  </p>
+                </div>
+                {pageUrl && (
+                  <div className="md:col-span-2 lg:col-span-3">
+                    <p className="text-sm font-medium text-muted-foreground">
+                      Model URL
+                    </p>
+                    <a
+                      href={pageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 text-sm font-mono break-all text-primary hover:underline"
+                    >
+                      {pageUrl}
+                      <ExternalLink className="h-4 w-4 shrink-0" />
+                    </a>
+                  </div>
+                )}
               </div>
+              <RecordMetadata
+                className="mt-4"
+                createdBy={model.createdByName}
+                createdAt={model.createdAt}
+                updatedBy={model.updatedByName}
+                updatedAt={model.updatedAt}
+              />
             </CardContent>
           </Card>
         )}
